@@ -42,6 +42,7 @@ def test_market_cap_rank_rejects_bad_order(monkeypatch):
         return {"data": {"total": 2, "diff": [_row("600001", 900), _row("600002", 1000)]}}
 
     monkeypatch.setattr(market_universe, "_push2_json", fake)
+    monkeypatch.setattr(market_universe, "_sina_rank", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("backup disabled")))
     try:
         market_universe.market_cap_rank(top_n=2)
     except RuntimeError as exc:
@@ -68,3 +69,41 @@ def test_market_cap_rank_mapper_keeps_full_universe_and_raw_ref(monkeypatch):
     assert result["extra"]["extracted_raw_ref"]
     assert all(e["market"] == "CN" for e in result["evidence"])
     assert any(e["field"] == "total_market_cap" for e in result["evidence"])
+
+
+
+def test_market_cap_rank_falls_back_to_sina(monkeypatch):
+    from sources import sina
+
+    monkeypatch.setattr(
+        market_universe, "_push2_json",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("HTTP 502")),
+    )
+    calls = []
+
+    def fake_http_get(url, params=None, **kwargs):
+        class Response:
+            def __init__(self, text):
+                self.text = text
+
+        if "getHQNodeStockCount" in url:
+            return Response('"4"')
+        calls.append(params["page"])
+        rows = [
+            {"code": "600001", "name": "甲", "trade": "10", "changepercent": "1",
+             "amount": "100000000", "mktcap": "10000000", "nmc": "5000000", "turnoverratio": "2"},
+            {"code": "000001", "name": "乙", "trade": "9", "changepercent": "0.5",
+             "amount": "90000000", "mktcap": "9000000", "nmc": "4500000", "turnoverratio": "1.5"},
+            {"code": "300001", "name": "丙", "trade": "8", "changepercent": "0.2",
+             "amount": "80000000", "mktcap": "8000000", "nmc": "4000000", "turnoverratio": "1.2"},
+        ]
+        import json
+        return Response(json.dumps(rows, ensure_ascii=False))
+
+    monkeypatch.setattr(sina, "http_get", fake_http_get)
+    result = market_universe.market_cap_rank(top_n=3)
+    assert result["source_used"] == "sina"
+    assert result["returned"] == 3 and result["expected"] == 3
+    assert result["rows"][0]["total_market_cap"] == 100000000000.0
+    assert result["rows"][1]["market"] == "SZ"
+    assert calls == [1]
