@@ -103,7 +103,7 @@ def test_event_study_uses_only_past_bars_for_signal_features():
     frame = event_study._signal_frame(rows, "2026-12-14")
     assert not frame.empty
     assert frame.iloc[-1]["date"].strftime("%Y-%m-%d") == "2026-12-14"
-    expected_prior_high = max(row["high"] for row in rows[-21:-1])
+    expected_prior_high = max(row["high"] for row in rows[-22:-2])
     assert abs(frame.iloc[-1]["prior20_high"] - expected_prior_high) < 1e-9
-    expected_volume_ratio = rows[-1]["volume"] / sum(row["volume"] for row in rows[-6:-1]) * 5
+    expected_volume_ratio = rows[-2]["volume"] / (sum(row["volume"] for row in rows[-7:-2]) / 5)
     assert abs(frame.iloc[-1]["volume_ratio_5d"] - expected_volume_ratio) < 1e-9
