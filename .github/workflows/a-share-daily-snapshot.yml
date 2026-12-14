@@ -10,7 +10,23 @@ permissions:
   contents: read
 
 jobs:
+  daytime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      allowed: ${{ steps.clock.outputs.allowed }}
+    steps:
+      - id: clock
+        shell: bash
+        run: |
+          read -r dow hm <<< "$(TZ=Asia/Shanghai date '+%u %H%M')"
+          hm=$((10#$hm))
+          if (( dow <= 5 && (hm >= 1700 && hm < 1830) )); then
+            echo "allowed=yes" >> "$GITHUB_OUTPUT"
+          fi
   snapshot:
+    needs: daytime
+    if: needs.daytime.outputs.allowed == 'yes'
     name: 生成沪深京 A 股成交量前300快照
     runs-on: ubuntu-latest
     timeout-minutes: 30
