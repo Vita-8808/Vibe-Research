@@ -23,6 +23,13 @@ def market_cap_rank_map(result: dict, ctx: dict) -> dict:
         evidence.append(ev(ictx, "market_cap_rank", row["rank"], "名", day, record_key=code, note=note, raw_ref=raw_ref))
         evidence.append(ev(ictx, "total_market_cap", row["total_market_cap"], "元", day, record_key=code, note=note, raw_ref=raw_ref))
     missing = []
+    source_used = (result or {}).get("source_used") or ctx["source"]
+    if source_used != "eastmoney":
+        missing.append({
+            "field": "industry_board_change_pct",
+            "period": day,
+            "reason": "东财市值榜不可用，已切换新浪 hs_a 备用源；新浪不提供行业字段，股票池覆盖口径与东财不保证完全一致",
+        })
     if isinstance(expected, int) and returned < expected:
         missing.append({
             "field": "market_cap_rank",
@@ -34,7 +41,7 @@ def market_cap_rank_map(result: dict, ctx: dict) -> dict:
         evidence,
         extra={
             "sort_by": (result or {}).get("sort_by"),
-            "source_used": (result or {}).get("source_used") or ctx["source"],
+            "source_used": source_used,
             "total": total,
             "returned": returned,
             "expected": expected,
