@@ -108,3 +108,9 @@ def test_market_cap_rank_falls_back_to_sina(monkeypatch):
     assert result["rows"][0]["total_market_cap"] == 100000000000.0
     assert result["rows"][1]["market"] == "SZ"
     assert calls == [1]
+
+
+def test_universe_exchange_prefixes():
+    for code, expected in (("600519", "SH"), ("000001", "SZ"), ("920001", "BJ"),
+                           ("830001", "BJ"), ("510300", "SH"), ("900901", "SH")):
+        assert market_universe._market(code) == expected

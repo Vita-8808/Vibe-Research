@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from common import norm_ticker
 from sources.eastmoney import _A_SHARE_FS, _push2_json, UA
 from sources.sina import _sina_list
 
@@ -18,11 +19,7 @@ def _num(value):
 
 
 def _market(code: str) -> str:
-    if code.startswith(("4", "8", "92")):
-        return "BJ"
-    if code.startswith("6"):
-        return "SH"
-    return "SZ"
+    return norm_ticker(code)[1]
 
 
 def _eastmoney_rank(top_n: int, sort_by: str) -> dict:
@@ -32,7 +29,7 @@ def _eastmoney_rank(top_n: int, sort_by: str) -> dict:
         "fid": fid, "fs": _A_SHARE_FS,
         "fields": "f12,f14,f2,f3,f6,f8,f20,f21,f100",
     }
-    items = []
+    items: list[dict] = []
     total = 0
     page_size = 0
     previous_last_cap = None

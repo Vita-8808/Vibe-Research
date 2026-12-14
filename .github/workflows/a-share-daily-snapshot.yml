@@ -5,16 +5,6 @@ on:
   schedule:
     - cron: "35 7 * * 1-5"
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/a-share-daily-snapshot.yml"
-      - "datasources/registry.json"
-      - ".agents/skills/data-access/scripts/sources/market_universe.py"
-      - ".agents/skills/data-access/scripts/sources/mappers_market.py"
-      - "scripts/export_ashare_snapshot.py"
-      - "scripts/fetch_top_liquid_klines.py"
-      - "scripts/score_ashare_candidates.py"
-      - "scripts/backtest_ashare_event_study.py"
 
 permissions:
   contents: read

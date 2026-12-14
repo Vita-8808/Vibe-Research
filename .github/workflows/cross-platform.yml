@@ -1,8 +1,9 @@
 name: Cross-platform verification
 
 on:
-  push:
-  pull_request:
+  # Weekdays at 09:43 Asia/Shanghai. Avoid repeated checks on late pushes.
+  schedule:
+    - cron: "43 1 * * 1-5"
   workflow_dispatch:
 
 permissions:
