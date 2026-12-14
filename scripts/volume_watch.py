@@ -32,8 +32,8 @@ def hit(r):
     limit=(Decimal(str(r.prev_close))*Decimal('1.10')).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
     return Decimal(str(r.close))==limit and r.close==r.high
 
-def pattern(rows):
-    if len(rows)!=20 or len({r.code for r in rows})!=1 or any(not valid_row(r) for r in rows):
+def pattern(rows, window=20):
+    if len(rows)!=window or len({r.code for r in rows})!=1 or any(not valid_row(r) for r in rows):
         return None
     if any(a.date>=b.date for a,b in zip(rows,rows[1:])):
         raise ValueError("Duplicate or unordered sessions")
@@ -53,7 +53,7 @@ def pattern(rows):
     elif any(r.low<base for r in rows[start+1:]):status='跌破启动低点'
     elif start==0:status='窗口边界待核'
     elif rows[start].low==rows[start].high:status='一字启动待核'
-    elif 2<=len(wave)-1<=8 and 4<=dd<=12 and statistics.mean(r.volume for r in rows[j+1:])<=0.8*statistics.mean(r.volume for r in rows[start:j+1]):
+    elif 2<=len(wave)-1<=8 and Decimal("0.88")*Decimal(str(peak))<=Decimal(str(last.close))<=Decimal("0.96")*Decimal(str(peak)) and statistics.mean(r.volume for r in rows[j+1:])<=0.8*statistics.mean(r.volume for r in rows[start:j+1]):
         status='缩量回调待核'
     return dict(last_limit=rows[j].date,first_in_run=rows[start].date,days_since=len(wave)-1,
                 limit_count=len(strikes),streak=j-start+1,drawdown_pct=round(dd,2),base=base,
@@ -89,6 +89,7 @@ def review(top,frames,old,out):
 def main():
     cli=argparse.ArgumentParser()
     cli.add_argument('--run-dir',type=Path,required=True)
+    cli.add_argument('--checks', type=Path, help='Date-matched verified research evidence')
     args=cli.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'.agents/skills/data-access/scripts'))
     from sources import astock_ported as src
@@ -111,7 +112,9 @@ def main():
         if len(dates)>=120:break
     if len(dates)<120 or len(dates)!=len(set(dates)) or now.hour<17:raise ValueError('Insufficient calendar or close not published')
     cache=Path('.local/volume-days');cache.mkdir(parents=True,exist_ok=True)
+    index_pct=None
     def fetch(d):
+        nonlocal index_pct
         file=cache/(d+'.csv')
         def complete(a):
             required={'date','code','market','volume','amount','prev_close','close','low','high','name'}
@@ -127,6 +130,10 @@ def main():
             except (ValueError,TypeError,AttributeError,OSError):
                 pass
         a=retry(src.tdx_daily_package,d.replace('-',''))
+        if d == day:
+            index = a[(a.market == "sh") & (a.code == "999999") & (a.date == day)]
+            if len(index) == 1 and index.iloc[0].prev_close > 0 and index.iloc[0].close > 0:
+                index_pct = float(index.iloc[0].close / index.iloc[0].prev_close - 1)
         a=a[[r.market in PREFIX and r.code.startswith(PREFIX[r.market]) for r in a.itertuples()]]
         if not complete(a):raise ValueError('Invalid daily package '+d)
         tmp=file.with_suffix('.tmp')
@@ -135,12 +142,13 @@ def main():
         return a
     current=fetch(day)
     top=rank(current)
-    codes=set(top.code)
-    def subset(d):
-        f=fetch(d)
-        return f[f.code.isin(codes)]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        prior=list(pool.map(subset,[dates[-120],*dates[-20:-1]]))
-    review(top,prior[1:]+[current[current.code.isin(codes)]],set(prior[0].code),args.run_dir)
+        prior=list(pool.map(fetch,[dates[-120],*dates[-20:-1]]))
+    frames=prior[1:]+[current]
+    old=set(prior[0].code)
+    review(top,frames,old,args.run_dir)
+    from leader_snapshot import snapshot
+    checks=json.loads(args.checks.read_text(encoding="utf8")) if args.checks else {}
+    snapshot(frames,old,top,index_pct,args.run_dir,(valid_row,pattern,MAIN),checks)
 
 if __name__=='__main__':main()
