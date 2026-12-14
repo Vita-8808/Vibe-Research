@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -15,17 +16,27 @@ from sources._http import em, em_json, last_raw_ref  # noqa: E402
 
 
 def _multi_json(hosts: tuple, path: str, **kw):
-    """按 hosts 顺序请求同一 path(push2 在部分网络被重置,push2delay 可达;与 legacy 脚本的 em_multi_host 同策略),全失败抛最后一个异常。"""
+    """按 hosts 顺序请求同一 path；对 429/5xx/网络超时做有限退避重试，403 不重试。"""
     import requests
     last: Optional[Exception] = None
-    for h in hosts:
-        try:
-            r = em(f"https://{h}{path}", **kw)
-            if r.status_code == 200:
-                return r.json()
-            last = RuntimeError(f"{h} HTTP {r.status_code}")
-        except (requests.exceptions.RequestException, ValueError) as e:
-            last = e
+    for attempt in range(3):
+        for h in hosts:
+            try:
+                r = em(f"https://{h}{path}", **kw)
+                if r.status_code == 200:
+                    return r.json()
+                last = RuntimeError(f"{h} HTTP {r.status_code}")
+            except (requests.exceptions.RequestException, ValueError) as exc:
+                last = exc
+        message = str(last or "")
+        transient = (
+            isinstance(last, requests.exceptions.RequestException)
+            or isinstance(last, ValueError)
+            or any(code in message for code in ("HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504"))
+        )
+        if not transient or attempt == 2:
+            break
+        time.sleep(0.8 * (attempt + 1))
     raise last if last else RuntimeError("无可用东财主机")
 
 
