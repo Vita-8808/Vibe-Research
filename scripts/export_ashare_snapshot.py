@@ -132,10 +132,18 @@ def main() -> None:
 
     expected = extra.get("expected")
     returned = extra.get("returned", len(rows))
-    complete = envelope.get("status") == "ok" and (expected is None or returned >= expected)
-    breadth = _market_summary(run_dir)
+    source_used = extra.get("source_used") or envelope.get("primary_source")
+    complete = envelope.get("status") in ("ok", "partial") and (expected is None or returned >= expected)
+    source_quality = "primary" if source_used == "eastmoney" else "fallback_partial"
     industry = read_json(run_dir / "fetch" / "em_industry_comparison.json") if (run_dir / "fetch" / "em_industry_comparison.json").exists() else {}
     industry_top = ((industry.get("extra") or {}).get("top") or [])[:5]
+    industry_available_count = sum(bool(row.get("industry")) for row in universe_rows)
+    industry_factor_available = bool(industry_available_count and (industry.get("evidence") or []))
+    if source_quality == "fallback_partial":
+        source_coverage_note = "本次市值排名使用新浪 hs_a 备用源；新浪返回的股票总数与东财口径可能不同，且不提供个股行业字段。2000行完整仅表示在新浪返回列表中取得前2000，不等同于东财全市场口径。"
+    else:
+        source_coverage_note = "本次市值排名使用东财主源；行业字段仍以行业比较端点是否成功为准。"
+    breadth = _market_summary(run_dir)
     ths = read_json(run_dir / "fetch" / "ths_hot_reason.json") if (run_dir / "fetch" / "ths_hot_reason.json").exists() else {}
     ths_count = next((e.get("value") for e in ths.get("evidence") or [] if e.get("field") == "strong_stock_count"), None)
 
@@ -150,7 +158,12 @@ def main() -> None:
         "returned": returned,
         "pages": extra.get("pages"),
         "sort_by": extra.get("sort_by"),
-        "source_used": extra.get("source_used") or envelope.get("primary_source"),
+        "source_used": source_used,
+        "source_quality": source_quality,
+        "source_coverage_note": source_coverage_note,
+        "industry_available_count": industry_available_count,
+        "industry_factor_available": industry_factor_available,
+        "industry_endpoint_status": industry.get("status") if industry else "missing",
         "watchlist_definition": "总市值前2000中，剔除ST/退市标记、北交所、股价低于2元、成交额低于1亿元、换手率高于20%、接近涨跌停的股票后，按成交额排序前200",
         "watchlist_returned": len(liquid),
         "watchlist_excluded_counts": excluded_counts,
@@ -168,8 +181,10 @@ def main() -> None:
         f"# A股每日股票池快照 {data_date}",
         "",
         f"- 抓取时间：{captured_at}",
-        f"- 市值前2000：{returned}/{expected or '未知'}，来源：{manifest['source_used']}",
+        f"- 市值前2000：{returned}/{expected or '未知'}，来源：{manifest['source_used']}（{source_quality}）",
         f"- 过滤后流动性观察池：{len(liquid)}只（非买入信号）",
+        f"- 个股行业字段：{industry_available_count}/2000；行业因子可用：{industry_factor_available}",
+        f"- 数据覆盖说明：{source_coverage_note}",
     ]
     if breadth:
         summary += [
