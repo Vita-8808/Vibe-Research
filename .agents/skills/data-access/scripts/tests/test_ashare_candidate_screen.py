@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-REPO = Path(__file__).resolve().parents[4]
+REPO = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO / "scripts"))
 
 import score_ashare_candidates as screen
