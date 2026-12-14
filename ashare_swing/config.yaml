@@ -1,0 +1,56 @@
+data:
+  start_date: "2016-01-01"
+  end_date: latest
+  timezone: Asia/Shanghai
+  close_cutoff: "17:35"
+  warmup_sessions: 120
+  index_codes: ["000985", "000300"]
+  root: data
+  reports: reports
+  sources: [em, baostock, sina]
+  exchange_prefixes:
+    sh: ["600", "601", "603", "605", "688", "689"]
+    sz: ["000", "001", "002", "003", "300", "301"]
+  boards:
+    main: ["600", "601", "603", "605", "000", "001", "002", "003"]
+    gem: ["300", "301"]
+    star: ["688", "689"]
+  shares_per_lot: 100
+  compression: zstd
+  seed:
+    url: https://github.com/noblechang/a-share-data/releases/download/FREE_DATA_v0/a-share-raw-v0.tar
+    sha256: 9e5d9d7386f695f5b255b4d44adb435aec410c5df4276f8db44be111deed0d35
+    end: "2026-09-24"
+    min_files: 5559
+  tdx_source_dir: ../.agents/skills/data-access/scripts
+fetch:
+  interval_seconds: 1.5
+  retries: 2
+  backoff_seconds: 3
+  timeout_seconds: 40
+  bulk_timeout_seconds: 240
+  max_consecutive_failures: 3
+  overlap_sessions: 3
+  archive_workers: 2
+  worker_batch: 25
+  akshare_version: 1.20.78
+  max_calendar_lag_days: 10
+quality:
+  ref_warning_pp: 0.15
+  warning_rate_limit: 0.01
+  min_reference_coverage: 0.99
+  min_active_stocks: 4500
+  volume_jump_multiple: 50
+  min_price: 0
+  max_turnover_pct: 100
+  price_tolerance: 0.011
+  hfq_relative_tolerance: 0.002
+  factor_change_threshold: 0.001
+  sample_seed: 20261215
+  sample_size: 20
+  sample_by_board: {main: 10, gem: 5, star: 5}
+  comparison_start: "2025-01-02"
+  min_compare_sessions: 20
+  comparison_sources: [sina, tx]
+  # 上交所退市清单中 1、8 为沪市 A 股和科创板，2 为 B 股
+  sse_equity_types: ["1", "8"]

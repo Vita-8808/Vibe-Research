@@ -1,0 +1,8 @@
+akshare==1.20.78
+baostock==0.9.4
+pandas==2.2.3
+numpy==2.3.5; python_version >= "3.11"
+pyarrow==26.0.1
+PyYAML==6.0.3
+pytest==9.2.0
+requests==2.34.2
