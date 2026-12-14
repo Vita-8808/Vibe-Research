@@ -11,6 +11,7 @@ import argparse
 import csv
 import json
 import math
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -100,6 +101,7 @@ def score_one(stock: dict, rows: list[dict], as_of: str, industry_rank: dict) ->
     turnover_amount = float(stock.get("turnover_amount") or 0)
     industry = str(stock.get("industry") or "")
     sector_rank = industry_rank.get(industry)
+    sector_factor_available = bool(industry and industry_rank)
     close_last = float(close.iloc[-1])
     ma5_last, ma10_last, ma20_last = float(ma5.iloc[-1]), float(ma10.iloc[-1]), float(ma20.iloc[-1])
 
@@ -122,8 +124,10 @@ def score_one(stock: dict, rows: list[dict], as_of: str, industry_rank: dict) ->
     score += 5 if breakout >= 0 else (3 if breakout >= -0.02 else 0)
     score += 15 if 1.2 <= volume_ratio <= 3.5 else (8 if 1.0 <= volume_ratio < 1.2 else 0)
     score += 10 if 50 <= rsi <= 70 else (5 if 70 < rsi <= 75 else 0)
-    score += 10 if sector_rank is not None and sector_rank <= 10 else 0
+    if sector_factor_available and sector_rank is not None and sector_rank <= 10:
+        score += 10
     score += 10 if turnover_amount >= 1_000_000_000 else (7 if turnover_amount >= 500_000_000 else 4)
+    score_max = 100 if sector_factor_available else 90
 
     risk = []
     if turnover_rate > 15:
@@ -146,6 +150,8 @@ def score_one(stock: dict, rows: list[dict], as_of: str, industry_rank: dict) ->
         "industry": industry,
         "industry_rank": sector_rank,
         "score": round(score, 1),
+        "score_max": score_max,
+        "industry_factor_available": sector_factor_available,
         "close_qfq": round(close_last, 3),
         "ma5": round(ma5_last, 3),
         "ma10": round(ma10_last, 3),
@@ -189,38 +195,65 @@ def main() -> None:
     industry = read_json(run_dir / "fetch" / "em_industry_comparison.json") if (run_dir / "fetch" / "em_industry_comparison.json").exists() else {}
     industry_rank = {
         str(item.get("name")): int(item.get("rank"))
-        for item in ((industry.get("extra") or {}).get("top") or [])
+        for item in ((industry.get("extra") or {}).get("top") or []) + ((industry.get("extra") or {}).get("bottom") or [])
         if item.get("name") is not None and item.get("rank") is not None
     }
+    for evidence in industry.get("evidence") or []:
+        if evidence.get("field") != "industry_board_change_pct":
+            continue
+        note = str(evidence.get("note") or "")
+        match = re.match(r"(.+?) 排名 (\\d+) 领涨", note)
+        if match:
+            industry_rank[match.group(1)] = int(match.group(2))
+
+    watch_by_code = {str(row.get("code") or "").zfill(6): row for row in watchlist}
+    fetch_summary_path = run_dir / "klines" / "fetch_summary.json"
+    fetch_summary = read_json(fetch_summary_path) if fetch_summary_path.exists() else {"results": []}
+    requested_results = fetch_summary.get("results") or []
+    if not requested_results:
+        requested_results = [
+            {"code": str(row.get("code") or "").zfill(6), "status": "ok"}
+            for row in watchlist[:60]
+        ]
 
     scores = []
     failed = []
-    stale = []
-    for stock in watchlist:
-        code = str(stock.get("code") or "").zfill(6)
+    for fetch_result in requested_results:
+        code = str(fetch_result.get("code") or "").zfill(6)
+        stock = watch_by_code.get(code)
+        if stock is None:
+            failed.append({"code": code, "name": fetch_result.get("name"), "reason": "not found in liquidity watchlist"})
+            continue
+        if fetch_result.get("status") != "ok":
+            failed.append({
+                "code": code, "name": stock.get("name"),
+                "reason": str(fetch_result.get("reason") or fetch_result.get("status")),
+            })
+            continue
         rows = load_history(run_dir, code)
         scored = score_one(stock, rows, as_of, industry_rank)
         if scored is None:
-            result_path = run_dir / "klines" / code / "fetch" / "tx_kline.json"
-            reason = "missing / short / stale K-line"
-            if result_path.exists():
-                envelope = read_json(result_path)
-                reason = str(envelope.get("reason") or envelope.get("status") or reason)
-            failed.append({"code": code, "name": stock.get("name"), "reason": reason})
+            failed.append({"code": code, "name": stock.get("name"), "reason": "K-line missing / short / stale"})
             continue
         scores.append(scored)
 
     scores.sort(key=lambda item: (item["score"], item["turnover_amount_yuan"]), reverse=True)
     candidates = [item for item in scores if item["all_entry_checks_pass"]]
     candidates.sort(key=lambda item: item["score"], reverse=True)
-    write_csv(run_dir / "technical_scores_top100.csv", scores)
+    write_csv(run_dir / "technical_scores_top60.csv", scores)
     write_csv(run_dir / "technical_watch_candidates.csv", candidates[:20])
 
     report = {
         "data_date": as_of,
-        "universe": "当日总市值前2000中的流动性观察池前200",
+        "universe": "当日总市值前2000中的流动性观察池前200；本次技术K线抽样取前60只",
+        "klines_requested": len(requested_results),
+        "klines_fetch_succeeded": int(fetch_summary.get("succeeded") or 0),
         "klines_evaluated": len(scores),
         "klines_failed_or_stale": len(failed),
+        "klines_not_sampled": max(0, len(watchlist) - len(requested_results)),
+        "industry_factor_available": bool(industry_rank and any(str(row.get("industry") or "") for row in watchlist)),
+        "industry_rank_count": len(industry_rank),
+        "score_max": 100 if industry_rank and any(str(row.get("industry") or "") for row in watchlist) else 90,
         "technical_watch_candidates": len(candidates),
         "candidate_file_rows": min(20, len(candidates)),
         "method_version": "provisional-0.1",
@@ -242,8 +275,10 @@ def main() -> None:
     )
     lines = [
         f"# A股超短线技术观察筛选 {as_of}", "",
-        f"- K线成功且日期匹配：{len(scores)}只",
-        f"- K线失败或日期不匹配：{len(failed)}只",
+        f"- 本次请求K线：{len(requested_results)}只；成功且日期匹配：{len(scores)}只",
+        f"- 本次K线失败或日期不匹配：{len(failed)}只",
+        f"- 观察池中尚未抽样：{max(0, len(watchlist) - len(requested_results))}只",
+        f"- 行业因子可用：{bool(industry_rank and any(str(row.get('industry') or '') for row in watchlist))}；评分上限：{report['score_max']}",
         f"- 满足全部观察条件：{len(candidates)}只",
         "- 说明：此为未回测验证的研究观察池，不是买入信号。",
         "", "## 观察候选（最多20只）",
@@ -253,7 +288,7 @@ def main() -> None:
                   "|---|---|---:|---:|---:|---:|---:|---|---|"]
         for item in candidates[:20]:
             lines.append(
-                f"|{item['code']}|{item['name']}|{item['score']}|{item['return_5d_pct']}%|"
+                f"|{item['code']}|{item['name']}|{item['score']}/{item['score_max']}|{item['return_5d_pct']}%|"
                 f"{item['return_20d_pct']}%|{item['volume_ratio_5d']}|{item['rsi14']}|"
                 f"{item['industry']}|{item['risk_factors']}|"
             )
