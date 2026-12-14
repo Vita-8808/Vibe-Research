@@ -49,6 +49,17 @@ jobs:
             --workers 2 \
             --timeout 90
 
+      - name: Enrich stock industries from Eastmoney top-100 turnover ranking
+        continue-on-error: true
+        env:
+          RUN_DIR: .local/health/daily-${{ github.run_id }}
+        run: |
+          python .agents/skills/data-access/scripts/fetch_endpoint.py \
+            --endpoint em_turnover_rank \
+            --args '{"top_n":100}' \
+            --out-dir "$RUN_DIR" \
+            --timeout 60
+
       - name: Export CSV and snapshot manifest
         env:
           RUN_DIR: .local/health/daily-${{ github.run_id }}
