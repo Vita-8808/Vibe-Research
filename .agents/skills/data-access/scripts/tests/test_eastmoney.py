@@ -145,3 +145,47 @@ def test_board_fund_flow_stops_on_empty_page(monkeypatch):
     monkeypatch.setattr(eastmoney, "_push2_json", fake)
     r = eastmoney.board_fund_flow("industry", "today", 500)
     assert len(r["rows"]) == 100
+
+def test_multi_json_retries_transient_502_with_bounded_backoff(monkeypatch):
+    calls = []
+
+    class Response:
+        def __init__(self, status_code, payload=None):
+            self.status_code = status_code
+            self._payload = payload or {}
+
+        def json(self):
+            return self._payload
+
+    responses = [Response(502), Response(502), Response(200, {"ok": True})]
+
+    def fake_em(url, **kwargs):
+        calls.append(url)
+        return responses.pop(0)
+
+    monkeypatch.setattr(eastmoney, "em", fake_em)
+    monkeypatch.setattr(eastmoney.time, "sleep", lambda _seconds: None)
+    result = eastmoney._multi_json(("push2.example",), "/test")
+    assert result == {"ok": True}
+    assert len(calls) == 3
+
+
+def test_multi_json_does_not_retry_403(monkeypatch):
+    calls = []
+
+    class Response:
+        status_code = 403
+
+    def fake_em(url, **kwargs):
+        calls.append(url)
+        return Response()
+
+    monkeypatch.setattr(eastmoney, "em", fake_em)
+    monkeypatch.setattr(eastmoney.time, "sleep", lambda _seconds: None)
+    try:
+        eastmoney._multi_json(("push2.example", "push2delay.example"), "/test")
+    except RuntimeError as exc:
+        assert "HTTP 403" in str(exc)
+    else:
+        raise AssertionError("403 should fail without retry")
+    assert len(calls) == 2
