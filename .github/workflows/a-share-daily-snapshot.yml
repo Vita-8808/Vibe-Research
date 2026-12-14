@@ -43,7 +43,7 @@ jobs:
         run: |
           python datasources/health.py \
             --out "$RUN_DIR" \
-            --only em_market_cap_rank,em_market_breadth,em_industry_comparison,em_board_fund_flow,em_zt_pool,em_zb_pool,em_dt_pool,em_yzt_pool,st_stock_list,ths_hot_reason \
+            --only em_market_cap_rank,em_market_breadth,em_industry_comparison,em_board_fund_flow,em_zt_pool,em_zb_pool,em_dt_pool,em_yzt_pool,ths_hot_reason \
             --workers 2 \
             --timeout 90
 
