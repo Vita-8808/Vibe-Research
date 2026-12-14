@@ -10,6 +10,7 @@ REPO = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO / "scripts"))
 
 import score_ashare_candidates as screen
+import export_ashare_snapshot as exporter
 
 
 def _bars():
@@ -61,3 +62,31 @@ def test_limit_bands_are_board_specific():
     assert screen.limit_pct("300308", "SZ") == 20.0
     assert screen.limit_pct("688981", "SH") == 20.0
     assert screen.limit_pct("920118", "BJ") == 30.0
+
+
+
+def test_turnover_rank_can_enrich_industry_labels(tmp_path):
+    fetch_dir = tmp_path / "fetch"
+    fetch_dir.mkdir()
+    payload = {
+        "status": "ok",
+        "evidence": [
+            {
+                "field": "turnover_rank",
+                "record_key": "stock|600519",
+                "note": "贵州茅台(600519)·白酒Ⅱ;成交额榜第 1 名(全市场 5000 只)",
+            },
+            {
+                "field": "turnover_rank",
+                "record_key": "stock|300308",
+                "note": "中际旭创(300308)·通信设备;成交额榜第 2 名(全市场 5000 只)",
+            },
+        ],
+    }
+    (fetch_dir / "em_turnover_rank.json").write_text(
+        __import__("json").dumps(payload, ensure_ascii=False), encoding="utf-8"
+    )
+    assert exporter._turnover_industry_map(tmp_path) == {
+        "600519": "白酒Ⅱ",
+        "300308": "通信设备",
+    }
