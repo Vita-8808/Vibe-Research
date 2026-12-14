@@ -76,7 +76,7 @@ def test_market_cap_rank_falls_back_to_sina(monkeypatch):
     from sources import sina
 
     monkeypatch.setattr(
-        market_universe, "_push2_json",
+        market_universe, "_eastmoney_rank",
         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("HTTP 502")),
     )
     calls = []
