@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -94,6 +95,24 @@ def _market_summary(run_dir: Path) -> dict:
     return result
 
 
+def _turnover_industry_map(run_dir: Path) -> dict[str, str]:
+    path = run_dir / "fetch" / "em_turnover_rank.json"
+    if not path.exists():
+        return {}
+    envelope = read_json(path)
+    mapping = {}
+    for evidence in envelope.get("evidence") or []:
+        if evidence.get("field") != "turnover_rank":
+            continue
+        record_key = str(evidence.get("record_key") or "")
+        code = record_key.split("|")[-1]
+        note = str(evidence.get("note") or "")
+        match = re.search(r"·(.+?);成交额榜", note)
+        if len(code) == 6 and code.isdigit() and match:
+            mapping[code] = match.group(1).strip()
+    return mapping
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-dir", required=True)
@@ -108,6 +127,13 @@ def main() -> None:
     captured_at = envelope.get("fetched_at") or ""
     data_date = captured_at[:10] if len(captured_at) >= 10 else datetime.now().strftime("%Y-%m-%d")
     universe_rows = sorted(rows, key=lambda row: int(row.get("rank") or 0))
+    turnover_industry = _turnover_industry_map(run_dir)
+    industry_enrichment_count = 0
+    for row in universe_rows:
+        code = str(row.get("code") or "").zfill(6)
+        if not row.get("industry") and code in turnover_industry:
+            row["industry"] = turnover_industry[code]
+            industry_enrichment_count += 1
     write_csv(run_dir / "universe_top2000_by_market_cap.csv", universe_rows, FIELDS)
 
     eligible = []
@@ -140,7 +166,7 @@ def main() -> None:
     industry_available_count = sum(bool(row.get("industry")) for row in universe_rows)
     industry_factor_available = bool(industry_available_count and (industry.get("evidence") or []))
     if source_quality == "fallback_partial":
-        source_coverage_note = "本次市值排名使用新浪 hs_a 备用源；新浪返回的股票总数与东财口径可能不同，且不提供个股行业字段。2000行完整仅表示在新浪返回列表中取得前2000，不等同于东财全市场口径。"
+        source_coverage_note = f"本次市值排名使用新浪 hs_a 备用源；新浪返回的股票总数与东财口径可能不同。已从东财成交额前100榜补充 {industry_enrichment_count} 只行业标签，其余股票仍可能缺行业信息；2000行完整仅表示在新浪返回列表中取得前2000，不等同于东财全市场口径。"
     else:
         source_coverage_note = "本次市值排名使用东财主源；行业字段仍以行业比较端点是否成功为准。"
     breadth = _market_summary(run_dir)
@@ -162,6 +188,7 @@ def main() -> None:
         "source_quality": source_quality,
         "source_coverage_note": source_coverage_note,
         "industry_available_count": industry_available_count,
+        "industry_enrichment_from_eastmoney_turnover_top100": industry_enrichment_count,
         "industry_factor_available": industry_factor_available,
         "industry_endpoint_status": industry.get("status") if industry else "missing",
         "watchlist_definition": "总市值前2000中，剔除ST/退市标记、北交所、股价低于2元、成交额低于1亿元、换手率高于20%、接近涨跌停的股票后，按成交额排序前200",
