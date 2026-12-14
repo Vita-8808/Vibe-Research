@@ -165,7 +165,7 @@ def _normalise_rows(items: list, total: int, top_n: int, pages: int, source: str
             "industry": str(item.get("f100") or "") if eastmoney else "",
         })
 
-    expected = min(top_n, total) if total else None
+    expected = min(top_n, total) if total else top_n
     return {
         "sort_by": sort_by,
         "source_used": source,
