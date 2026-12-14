@@ -1,0 +1,63 @@
+name: A股每日2000只股票池快照
+
+on:
+  # 北京时间 15:35（UTC 07:35），收盘后获取当日快照；GitHub cron 可能延迟。
+  schedule:
+    - cron: "35 7 * * 1-5"
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/a-share-daily-snapshot.yml"
+      - "datasources/registry.json"
+      - ".agents/skills/data-access/scripts/sources/market_universe.py"
+      - ".agents/skills/data-access/scripts/sources/mappers_market.py"
+      - "scripts/export_ashare_snapshot.py"
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    name: 生成沪深京 A 股总市值前2000快照
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: Asia/Shanghai
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned data dependencies
+        run: python -m pip install --disable-pip-version-check -r .agents/skills/data-access/scripts/requirements.lock.txt
+
+      - name: Fetch daily market, breadth, industry and limit-pool data
+        env:
+          RUN_DIR: .local/health/daily-${{ github.run_id }}
+        run: |
+          python datasources/health.py \
+            --out "$RUN_DIR" \
+            --only em_market_cap_rank,em_market_breadth,em_industry_comparison,em_board_fund_flow,em_zt_pool,em_zb_pool,em_dt_pool,em_yzt_pool,st_stock_list,ths_hot_reason \
+            --workers 2 \
+            --timeout 90
+
+      - name: Export CSV and snapshot manifest
+        env:
+          RUN_DIR: .local/health/daily-${{ github.run_id }}
+        run: python scripts/export_ashare_snapshot.py --run-dir "$RUN_DIR"
+
+      - name: Upload snapshot and source evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a-share-daily-snapshot-${{ github.run_id }}
+          path: .local/health/daily-${{ github.run_id }}/
+          if-no-files-found: warn
+          retention-days: 90
+          include-hidden-files: true
