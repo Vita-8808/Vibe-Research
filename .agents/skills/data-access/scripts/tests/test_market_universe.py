@@ -73,7 +73,7 @@ def test_market_cap_rank_mapper_keeps_full_universe_and_raw_ref(monkeypatch):
 
 
 def test_market_cap_rank_falls_back_to_sina(monkeypatch):
-    from sources import sina
+    from sources import sina, _http
 
     monkeypatch.setattr(
         market_universe, "_eastmoney_rank",
@@ -101,6 +101,7 @@ def test_market_cap_rank_falls_back_to_sina(monkeypatch):
         return Response(json.dumps(rows, ensure_ascii=False))
 
     monkeypatch.setattr(sina, "http_get", fake_http_get)
+    monkeypatch.setattr(_http, "http_get", fake_http_get)
     result = market_universe.market_cap_rank(top_n=3)
     assert result["source_used"] == "sina"
     assert result["returned"] == 3 and result["expected"] == 3
