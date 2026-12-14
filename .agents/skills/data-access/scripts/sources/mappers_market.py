@@ -12,7 +12,7 @@ def market_cap_rank_map(result: dict, ctx: dict) -> dict:
     expected = (result or {}).get("expected")
     day = today_str()
     raw_ref = extracted(ctx, result)
-    ictx = {**ctx, "symbol": "MARKET", "market": "CN"}
+    ictx = {**ctx, "symbol": "MARKET", "market": "CN", "source": (result or {}).get("source_used") or ctx["source"]}
     evidence = [
         ev(ictx, "market_cap_universe_total", total, "只", day, currency="n/a", raw_ref=raw_ref),
         ev(ictx, "market_cap_universe_returned", returned, "只", day, currency="n/a", raw_ref=raw_ref),
@@ -34,6 +34,7 @@ def market_cap_rank_map(result: dict, ctx: dict) -> dict:
         evidence,
         extra={
             "sort_by": (result or {}).get("sort_by"),
+            "source_used": (result or {}).get("source_used") or ctx["source"],
             "total": total,
             "returned": returned,
             "expected": expected,
