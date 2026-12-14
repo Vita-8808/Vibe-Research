@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import time
 
 from sources.eastmoney import _A_SHARE_FS, _push2_json, UA
 from sources.sina import _sina_list
@@ -40,26 +39,12 @@ def _eastmoney_rank(top_n: int, sort_by: str) -> dict:
     pages = 0
     max_pages = math.ceil(top_n / 100) + 2
     for pn in range(1, max_pages + 1):
-        payload = None
-        last_error = None
-        for attempt in range(3):
-            try:
-                payload = _push2_json(
-                    "/api/qt/clist/get",
-                    params={**base, "pn": str(pn)},
-                    headers={"User-Agent": UA},
-                    timeout=20,
-                )
-                break
-            except Exception as exc:
-                last_error = exc
-                message = str(exc)
-                transient = any(token in message for token in ("HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "ConnectionError", "Timeout"))
-                if not transient or attempt == 2:
-                    break
-                time.sleep(1 + attempt * 2)
-        if payload is None:
-            raise RuntimeError(f"东财市值榜第 {pn} 页失败：{type(last_error).__name__}: {last_error}")
+        payload = _push2_json(
+            "/api/qt/clist/get",
+            params={**base, "pn": str(pn)},
+            headers={"User-Agent": UA},
+            timeout=20,
+        )
         data = payload.get("data") or {}
         diff = data.get("diff") or []
         if pn == 1:
