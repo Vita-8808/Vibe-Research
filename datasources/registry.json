@@ -370,7 +370,10 @@
       "title": "全市场龙虎榜",
       "layer": "3 信号",
       "function": "daily_dragon_tiger",
-      "args": { "trade_date": null, "min_net_buy": null },
+      "args": {
+        "trade_date": null,
+        "min_net_buy": null
+      },
       "mapper": "em_daily_dragon_tiger",
       "endpoint_label": "datacenter/RPT_DAILYBILLBOARD_DETAILSNEW 全市场"
     },
@@ -1405,7 +1408,7 @@
         "numpy"
       ],
       "args": {
-        "decay": 1.0
+        "decay": 1
       },
       "computed": true,
       "notes": "计算型端点:取数层确定性计算(非 calc DAG),信封 extra.computation 记库 / 版本 / 输入 raw / 参数供复算;不进研究阶段计划(计算型端点待迁 calc);仅供手工调用"
@@ -3599,6 +3602,33 @@
       "cache_max_age_sec": 300,
       "notes": "客观公开榜单(东财行情中心同款),只做客观展示 —— 非推荐、非预测、不评分。",
       "stages": {}
+    },
+    {
+      "id": "em_market_cap_rank",
+      "title": "全市场总市值排名(沪深京 A 股前 N)",
+      "layer": "10 情绪",
+      "market": [
+        "SH",
+        "SZ",
+        "BJ"
+      ],
+      "source": "eastmoney",
+      "compliance": "cn-public",
+      "module": "market_universe",
+      "function": "market_cap_rank",
+      "mapper_module": "mappers_market",
+      "mapper": "market_cap_rank_map",
+      "endpoint_label": "push2/clist f20/f21 市值排名",
+      "symbol_kind": "none",
+      "symbol_param": "code",
+      "stages": {},
+      "enabled": true,
+      "args": {
+        "top_n": 2000,
+        "sort_by": "total_market_cap"
+      },
+      "cache_max_age_sec": 86400,
+      "notes": "按总市值降序取当日沪深京 A 股快照；可选 float_market_cap；不是历史成分回溯，不可据此消除回测幸存者偏差。"
     },
     {
       "id": "sina_turnover_rank",
