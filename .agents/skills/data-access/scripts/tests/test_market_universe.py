@@ -50,7 +50,7 @@ def test_market_cap_rank_rejects_bad_order(monkeypatch):
         raise AssertionError("non-descending page must be rejected")
 
 
-def test_market_cap_rank_mapper_keeps_full_universe_and_raw_ref():
+def test_market_cap_rank_mapper_keeps_full_universe_and_raw_ref(monkeypatch):
     rows = [{"rank": 1, "code": "600001", "market": "SH", "name": "股票600001",
              "price": 10.0, "change_pct": 1.2, "turnover_amount": 100000000.0,
              "turnover_rate_pct": 2.5, "total_market_cap": 100000000000.0,
@@ -58,6 +58,7 @@ def test_market_cap_rank_mapper_keeps_full_universe_and_raw_ref():
     ctx = {"script": "em_market_cap_rank", "symbol": "MARKET", "market": "CN",
            "source": "eastmoney", "endpoint": "market cap rank", "raw_ref": None,
            "raws": [], "as_of": None, "args": {}, "ep": {"id": "em_market_cap_rank"}}
+    monkeypatch.setattr(mappers_market, "extracted", lambda ctx, obj: "raw/universe.json")
     result = mappers_market.market_cap_rank_map(
         {"sort_by": "total_market_cap", "total": 1, "returned": 1,
          "expected": 1, "pages": 1, "rows": rows}, ctx
