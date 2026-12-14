@@ -11,6 +11,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import score_ashare_candidates as screen
 import export_ashare_snapshot as exporter
+import backtest_ashare_event_study as event_study
 
 
 def _bars():
@@ -90,3 +91,19 @@ def test_turnover_rank_can_enrich_industry_labels(tmp_path):
         "600519": "白酒Ⅱ",
         "300308": "通信设备",
     }
+
+
+
+def test_event_study_uses_only_past_bars_for_signal_features():
+    rows = _bars()
+    rows.append({
+        "date": "2026-12-15", "open": 999, "high": 1200, "low": 900,
+        "close": 1100, "volume": 1000000,
+    })
+    frame = event_study._signal_frame(rows, "2026-12-14")
+    assert not frame.empty
+    assert frame.iloc[-1]["date"].strftime("%Y-%m-%d") == "2026-12-14"
+    expected_prior_high = max(row["high"] for row in rows[-21:-1])
+    assert abs(frame.iloc[-1]["prior20_high"] - expected_prior_high) < 1e-9
+    expected_volume_ratio = rows[-1]["volume"] / sum(row["volume"] for row in rows[-6:-1]) * 5
+    assert abs(frame.iloc[-1]["volume_ratio_5d"] - expected_volume_ratio) < 1e-9
