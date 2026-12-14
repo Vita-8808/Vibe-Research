@@ -174,7 +174,7 @@ def score_one(stock: dict, rows: list[dict], as_of: str, industry_rank: dict) ->
 
 def write_csv(path: Path, rows: list[dict]) -> None:
     fields = list(rows[0].keys()) if rows else [
-        "code", "market", "name", "industry", "score", "all_entry_checks_pass", "failed_checks", "risk_factors", "as_of"
+        "code", "market", "name", "industry", "score", "score_max", "all_entry_checks_pass", "failed_checks", "risk_factors", "as_of"
     ]
     with path.open("w", newline="", encoding="utf-8-sig") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
@@ -202,7 +202,7 @@ def main() -> None:
         if evidence.get("field") != "industry_board_change_pct":
             continue
         note = str(evidence.get("note") or "")
-        match = re.match(r"(.+?) 排名 (\\d+) 领涨", note)
+        match = re.match(r"(.+?) 排名 (\d+) 领涨", note)
         if match:
             industry_rank[match.group(1)] = int(match.group(2))
 
@@ -245,6 +245,9 @@ def main() -> None:
 
     report = {
         "data_date": as_of,
+        "market_data_source": manifest.get("source_used"),
+        "market_data_source_quality": manifest.get("source_quality"),
+        "industry_factor_note": "行业分类或行业强弱数据缺失，本次评分不含行业加分" if not (industry_rank and any(str(row.get("industry") or "") for row in watchlist)) else "已纳入行业强弱因子",
         "universe": "当日总市值前2000中的流动性观察池前200；本次技术K线抽样取前60只",
         "klines_requested": len(requested_results),
         "klines_fetch_succeeded": int(fetch_summary.get("succeeded") or 0),
