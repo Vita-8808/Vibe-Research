@@ -12,15 +12,16 @@ def market_cap_rank_map(result: dict, ctx: dict) -> dict:
     expected = (result or {}).get("expected")
     day = today_str()
     raw_ref = extracted(ctx, result)
+    ictx = {**ctx, "symbol": "MARKET", "market": "CN"}
     evidence = [
-        ev(ctx, "market_cap_universe_total", total, "只", day, currency="n/a", raw_ref=raw_ref),
-        ev(ctx, "market_cap_universe_returned", returned, "只", day, currency="n/a", raw_ref=raw_ref),
+        ev(ictx, "market_cap_universe_total", total, "只", day, currency="n/a", raw_ref=raw_ref),
+        ev(ictx, "market_cap_universe_returned", returned, "只", day, currency="n/a", raw_ref=raw_ref),
     ]
     for row in rows[:10]:
         code = row["code"]
         note = f"{row['name']}({code})·{row.get('industry') or '行业未知'}"
-        evidence.append(ev(ctx, "market_cap_rank", row["rank"], "名", day, record_key=code, note=note, raw_ref=raw_ref))
-        evidence.append(ev(ctx, "total_market_cap", row["total_market_cap"], "元", day, record_key=code, note=note, raw_ref=raw_ref))
+        evidence.append(ev(ictx, "market_cap_rank", row["rank"], "名", day, record_key=code, note=note, raw_ref=raw_ref))
+        evidence.append(ev(ictx, "total_market_cap", row["total_market_cap"], "元", day, record_key=code, note=note, raw_ref=raw_ref))
     missing = []
     if isinstance(expected, int) and returned < expected:
         missing.append({
