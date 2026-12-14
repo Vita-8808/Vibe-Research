@@ -66,4 +66,5 @@ def test_market_cap_rank_mapper_keeps_full_universe_and_raw_ref(monkeypatch):
     assert result["status"] == "ok"
     assert result["extra"]["rows"][0]["code"] == "600001"
     assert result["extra"]["extracted_raw_ref"]
+    assert all(e["market"] == "CN" for e in result["evidence"])
     assert any(e["field"] == "total_market_cap" for e in result["evidence"])
