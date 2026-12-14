@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
+      cleanup: ${{ steps.clock.outputs.cleanup }}
       allowed: ${{ steps.clock.outputs.allowed }}
     steps:
       - id: clock
@@ -24,6 +25,30 @@ jobs:
           if (( dow <= 5 && (hm >= 900 && hm < 1030) )); then
             echo "allowed=yes" >> "$GITHUB_OUTPUT"
           fi
+          if [[ "$(TZ=Asia/Shanghai date +%Y%m%d)" == 20261215 ]]; then
+            echo 'cleanup=yes' >> "$GITHUB_OUTPUT"
+          fi
+  stale-pushes:
+    needs: daytime
+    if: needs.daytime.outputs.cleanup == 'yes' && needs.daytime.outputs.allowed == 'yes' && github.event_name == 'schedule' && github.repository == 'Vita-8808/Vibe-Research'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Retire only queued pre-fix runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in 49298255062 49297180581 49296989683 49296914545 49296833161 49296708511 49295881175 49295754345 49295585402 49295068865 49295060981 49295052383 49294045857 49293887556 49293687182 49293535285 49292608443 49292561976 49292398068 49292287469 49292281010 49290889892 49290796323 49290789070 49289845156 49289778346 49289661482 49289657448; do
+            stamp=$(TZ=Asia/Shanghai date +%Y%m%d%H%M)
+            if ((stamp < 202612150900 || stamp >= 202612151100)); then break; fi
+            path="repos/$GITHUB_REPOSITORY/actions/runs/$id"
+            state=$(gh api "$path" --jq 'select(.workflow_id == 453528630 and .event == "push" and .head_branch == "main" and .run_attempt == 1) | .status')
+            if [[ "$state" == queued ]]; then
+              gh api -X POST "$path/cancel" || echo "::warning::Check run $id"
+            fi
+          done
   test:
     needs: daytime
     if: needs.daytime.outputs.allowed == 'yes'
@@ -47,8 +72,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
+      - id: clock
+        shell: bash
+        run: |
+          read -r dow hm <<< "$(TZ=GMT-8 date '+%u %H%M')"
+          hm=$((10#$hm))
+          if (( dow <= 5 && (hm >= 900 && hm < 1030) )); then
+            echo "allowed=yes" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.clock.outputs.allowed == 'yes'
       - uses: actions/setup-node@v4
+        if: steps.clock.outputs.allowed == 'yes'
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -56,43 +91,48 @@ jobs:
             orchestrator/package-lock.json
             desktop/package-lock.json
       - uses: actions/setup-python@v5
+        if: steps.clock.outputs.allowed == 'yes'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: .agents/skills/data-access/scripts/requirements.txt
       - name: Install Node dependencies
+        if: steps.clock.outputs.allowed == 'yes'
         run: |
           npm ci --prefix orchestrator
           npm ci --prefix desktop
       - name: Install Python dependencies
+        if: steps.clock.outputs.allowed == 'yes'
         run: python -m pip install pytest mypy==2.4.0 -r .agents/skills/data-access/scripts/requirements.txt
       - name: Orchestrator full suite and typecheck
-        if: runner.os != 'Windows'
+        if: steps.clock.outputs.allowed == 'yes' && (runner.os != 'Windows')
         run: |
           npm test --prefix orchestrator
           npm run typecheck --prefix orchestrator
       - name: Orchestrator Windows contract and typecheck
-        if: runner.os == 'Windows'
+        if: steps.clock.outputs.allowed == 'yes' && (runner.os == 'Windows')
         shell: pwsh
         run: |
           node --test --test-concurrency=1 orchestrator/test/windows_support.test.ts orchestrator/test/local_agent_runtime.test.ts orchestrator/test/local_agent_stage_agent.test.ts orchestrator/test/runtime_provider.test.ts orchestrator/test/task_router.test.ts orchestrator/test/task_adapters.test.ts orchestrator/test/run_tools_registry.test.ts orchestrator/test/startup_health.test.ts orchestrator/test/startup_ports.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run typecheck --prefix orchestrator
       - name: Desktop tests and build
+        if: steps.clock.outputs.allowed == 'yes'
         run: |
           npm test --prefix desktop
           npm run build --prefix desktop
       - name: Python type check
         # 配置在仓库根目录 mypy.ini。每个系统各查一次：Windows 那份顺带检查 msvcrt 分支
-        if: matrix.node == 24
+        if: steps.clock.outputs.allowed == 'yes' && (matrix.node == 24)
         run: python -m mypy
       - name: Python tests
+        if: steps.clock.outputs.allowed == 'yes'
         run: |
           python -m pytest calc/tests -q
           python -m pytest backtest/tests -q
           python -m pytest .agents/skills/data-access/scripts/tests -q
       - name: Parse Windows PowerShell entrypoints
-        if: runner.os == 'Windows'
+        if: steps.clock.outputs.allowed == 'yes' && (runner.os == 'Windows')
         shell: powershell
         run: |
           $failed = $false

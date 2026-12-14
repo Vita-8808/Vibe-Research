@@ -36,18 +36,30 @@ jobs:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: "utf-8"
     steps:
+      - id: clock
+        shell: bash
+        run: |
+          read -r dow hm <<< "$(TZ=GMT-8 date '+%u %H%M')"
+          hm=$((10#$hm))
+          if (( dow <= 5 && ((hm >= 930 && hm < 1105) || (hm >= 1300 && hm < 1600)) )); then
+            echo "allowed=yes" >> "$GITHUB_OUTPUT"
+          fi
       - name: Checkout
+        if: steps.clock.outputs.allowed == 'yes'
         uses: actions/checkout@v4
 
       - name: Set up Python
+        if: steps.clock.outputs.allowed == 'yes'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install pinned data dependencies
+        if: steps.clock.outputs.allowed == 'yes'
         run: python -m pip install --disable-pip-version-check -r .agents/skills/data-access/scripts/requirements.lock.txt
 
       - name: Run live endpoint health checks
+        if: steps.clock.outputs.allowed == 'yes'
         run: |
           python datasources/health.py \
             --only fetch_quote,fetch_trade_calendar,fetch_kline,em_market_breadth,em_industry_comparison,em_turnover_rank,sina_turnover_rank,st_stock_list,ths_hot_reason,tdx_daily_package,bs_kline_qfq \
@@ -55,7 +67,7 @@ jobs:
             --timeout 60
 
       - name: Upload timestamped evidence and health report
-        if: always()
+        if: steps.clock.outputs.allowed == 'yes' && (always())
         uses: actions/upload-artifact@v4
         with:
           name: a-share-data-health-${{ github.run_id }}

@@ -35,18 +35,30 @@ jobs:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: "utf-8"
     steps:
+      - id: clock
+        shell: bash
+        run: |
+          read -r dow hm <<< "$(TZ=GMT-8 date '+%u %H%M')"
+          hm=$((10#$hm))
+          if (( dow <= 5 && (hm >= 1700 && hm < 1830) )); then
+            echo "allowed=yes" >> "$GITHUB_OUTPUT"
+          fi
       - name: Checkout
+        if: steps.clock.outputs.allowed == 'yes'
         uses: actions/checkout@v4
 
       - name: Set up Python
+        if: steps.clock.outputs.allowed == 'yes'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install pinned data dependencies
+        if: steps.clock.outputs.allowed == 'yes'
         run: python -m pip install --disable-pip-version-check -r .agents/skills/data-access/scripts/requirements.lock.txt
 
       - name: Fetch daily market, breadth, industry and limit-pool data
+        if: steps.clock.outputs.allowed == 'yes'
         env:
           RUN_DIR: .local/health/daily-${{ github.run_id }}
         run: |
@@ -57,15 +69,17 @@ jobs:
             --timeout 90
 
       - uses: actions/cache@v4
+        if: steps.clock.outputs.allowed == 'yes'
         with:
           path: .local/volume-days
           key: volume-days-v1-${{ github.run_id }}
           restore-keys: volume-days-v1-
       - name: Rank by shares traded and review 20 sessions
+        if: steps.clock.outputs.allowed == 'yes'
         run: python scripts/volume_watch.py --run-dir ".local/health/daily-${{ github.run_id }}"
 
       - name: Upload snapshot and source evidence
-        if: always()
+        if: steps.clock.outputs.allowed == 'yes' && (always())
         uses: actions/upload-artifact@v4
         with:
           name: a-share-daily-snapshot-${{ github.run_id }}
