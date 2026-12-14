@@ -109,6 +109,7 @@ def run_event_study(run_dir: Path, start_date: str, as_of: str) -> tuple[list[di
 
     all_trades = []
     failures = []
+    valid_kline_count = 0
     signal_counts = {h: 0 for h in HOLD_DAYS}
     skipped_limit = {h: 0 for h in HOLD_DAYS}
     for item in requested:
@@ -119,9 +120,10 @@ def run_event_study(run_dir: Path, start_date: str, as_of: str) -> tuple[list[di
         market = str(stock.get("market") or "")
         rows = load_history(run_dir, code)
         frame = _signal_frame(rows, as_of)
-        if frame.empty:
-            failures.append({"code": code, "name": stock.get("name"), "reason": "insufficient or invalid daily bars"})
+        if frame.empty or frame.iloc[-1]["date"].strftime("%Y-%m-%d") != as_of:
+            failures.append({"code": code, "name": stock.get("name"), "reason": "insufficient, invalid or stale daily bars"})
             continue
+        valid_kline_count += 1
         frame = frame[frame["date"] >= pd.Timestamp(start_date)].reset_index(drop=True)
         if len(frame) < 5:
             continue
@@ -183,17 +185,18 @@ def run_event_study(run_dir: Path, start_date: str, as_of: str) -> tuple[list[di
         "sample_end": as_of,
         "sample_universe": "当前快照流动性观察池前200中，本轮实际取得K线的前60只",
         "klines_requested": len(fetch_summary.get("results") or []),
-        "klines_succeeded": int(fetch_summary.get("succeeded") or 0),
+        "klines_fetch_succeeded": int(fetch_summary.get("succeeded") or 0),
+        "klines_used_and_date_matched": valid_kline_count,
         "signal_counts_before_entry_filter": signal_counts,
         "skipped_next_open_near_limit_up": skipped_limit,
         "summaries": summaries,
         "transaction_cost_assumption_round_trip_pct": ROUND_TRIP_COST * 100,
-        "historical_turnover_amount_filter": "未使用：腾讯日线不提供历史成交额字段；仅使用价格、成交量和技术指标。",
+        "historical_liquidity_filters": "历史成交额和换手率字段不可用，未应用历史成交额/换手率过滤；仅对当前观察池做了当日流动性筛选。",
         "industry_factor": "未纳入：历史个股行业映射与板块收益数据不完整。",
         "execution_assumption": "信号在 T 日收盘后计算，T+1 开盘价入场，持有 1/2/3 个交易日后在对应日收盘价退出；不按 T 日收盘价成交。",
         "lookahead_control": "每个信号只使用该信号日及之前的K线；此前20日高点和前5日均量均排除当前日；入场使用下一交易日开盘价。",
         "bias_warning": "严重限制：股票样本是以当前时点的市值/成交额筛出的前60只，再回看2026年历史，存在幸存者偏差和当前成分选择偏差。这不是无偏的全市场策略回测，不能据此宣称策略有效。",
-        "other_limits": "不含止损/止盈、涨跌停封单成交模拟、组合仓位约束、历史行业因子；0.2%往返成本是研究假设，不是用户券商的实测费率。",
+        "other_limits": "不含止损/止盈、涨跌停封单成交模拟、组合仓位约束、历史行业因子和历史换手率/成交额过滤；0.2%往返成本是研究假设，不是用户券商的实测费率。",
         "data_failures": failures,
     }
     return all_trades, report
@@ -224,7 +227,7 @@ def main() -> None:
     lines = [
         f"# 1–3日超短线探索性事件研究 {as_of}", "",
         f"- 样本区间：{args.start_date} 至 {as_of}",
-        f"- 样本股票：当前流动性观察池中成功取得日线的 {report['klines_succeeded']} 只",
+        f"- 样本股票：当前流动性观察池中成功取得且日期匹配的日线 {report['klines_used_and_date_matched']} 只",
         f"- 假设往返成本：{report['transaction_cost_assumption_round_trip_pct']}%",
         "", "|持有天数|交易数|胜率|平均净收益|中位净收益|盈利因子|", "|---:|---:|---:|---:|---:|---:|",
     ]
@@ -233,7 +236,7 @@ def main() -> None:
             f"|{row['hold_days']}|{row['trade_count']}|{row['win_rate_pct']}%|"
             f"{row['mean_net_return_pct']}%|{row['median_net_return_pct']}%|{row['profit_factor']}|"
         )
-    lines += ["", "## 方法与限制", report["execution_assumption"], report["lookahead_control"], report["bias_warning"], report["other_limits"]]
+    lines += ["", "## 方法与限制", report["execution_assumption"], report["lookahead_control"], report["historical_liquidity_filters"], report["bias_warning"], report["other_limits"]]
     (run_dir / "event_study_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(json.dumps({"summaries": report["summaries"], "trade_rows": len(trades), "bias_warning": report["bias_warning"]}, ensure_ascii=False))
 
