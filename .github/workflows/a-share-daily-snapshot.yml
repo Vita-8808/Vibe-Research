@@ -38,8 +38,13 @@ jobs:
       - id: clock
         shell: bash
         run: |
-          read -r dow hm <<< "$(TZ=GMT-8 date '+%u %H%M')"
-          hm=$((10#$hm))
+          read -r dow hour minute <<< "$(date -u '+%u %H %M')"
+          hour=$((10#$hour + 8))
+          if (( hour >= 24 )); then
+            hour=$((hour - 24))
+            dow=$((dow % 7 + 1))
+          fi
+          hm=$((hour * 100 + 10#$minute))
           if (( dow <= 5 && (hm >= 1700 && hm < 1830) )); then
             echo "allowed=yes" >> "$GITHUB_OUTPUT"
           fi

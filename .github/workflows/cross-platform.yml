@@ -44,7 +44,10 @@ jobs:
             stamp=$(TZ=Asia/Shanghai date +%Y%m%d%H%M)
             if ((stamp < 202612150900 || stamp >= 202612151100)); then break; fi
             path="repos/$GITHUB_REPOSITORY/actions/runs/$id"
-            state=$(gh api "$path" --jq 'select(.workflow_id == 453528630 and .event == "push" and .head_branch == "main" and .run_attempt == 1) | .status')
+            if ! state=$(gh api "$path" --jq 'select(.workflow_id == 453528630 and .event == "push" and .head_branch == "main" and .run_attempt == 1) | .status'); then
+              echo "::warning::Unable to inspect run $id"
+              continue
+            fi
             if [[ "$state" == queued ]]; then
               gh api -X POST "$path/cancel" || echo "::warning::Check run $id"
             fi
@@ -75,8 +78,13 @@ jobs:
       - id: clock
         shell: bash
         run: |
-          read -r dow hm <<< "$(TZ=GMT-8 date '+%u %H%M')"
-          hm=$((10#$hm))
+          read -r dow hour minute <<< "$(date -u '+%u %H %M')"
+          hour=$((10#$hour + 8))
+          if (( hour >= 24 )); then
+            hour=$((hour - 24))
+            dow=$((dow % 7 + 1))
+          fi
+          hm=$((hour * 100 + 10#$minute))
           if (( dow <= 5 && (hm >= 900 && hm < 1030) )); then
             echo "allowed=yes" >> "$GITHUB_OUTPUT"
           fi
