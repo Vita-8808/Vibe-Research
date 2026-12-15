@@ -26,6 +26,14 @@ def score_comparison(
     c: Settings, reference: pd.DataFrame, raw: pd.DataFrame, hfq: pd.DataFrame
 ) -> dict[str, Any]:
     q = c.quality
+    if (
+        "source" in reference
+        and (
+            reference.date.ge(q["comparison_start"])
+            & reference.source.eq("baostock_archive_unanchored")
+        ).any()
+    ):
+        raise ValueError("对照期含未锚定日")
     a = reference[["date", "close", "close_hfq"]].sort_values("date").copy()
     x = a.merge(
         raw[["date", "close"]].rename(columns={"close": "vendor"}), how="outer", validate="1:1"
@@ -90,7 +98,7 @@ def verify(c: Settings, mode: str, offline: bool) -> dict[str, Any]:
                     raise ValueError("样本清洗未通过")
                 ref = pd.read_parquet(c.clean / mode / "daily" / f"{code}.parquet")
                 if ref.source.eq(source).any():
-                    continue
+                    raise ValueError("同源不能作独立验证")
                 if offline:
                     base = c.raw / "compare" / source
                     a = normalize(
@@ -124,8 +132,21 @@ def verify(c: Settings, mode: str, offline: bool) -> dict[str, Any]:
             k: int(group[k].eq(True).sum()) if k in group else 0
             for k in ["raw_ok", "hfq_ok", "relative_ok", "complete", "passed"]
         }
-    passed = df.loc[df.passed, "code"].nunique() if not df.empty else 0
-    approved = quality["complete"] and passed == q["sample_size"]
+    sources = set(q["comparison_sources"])
+    # Missing vendors, duplicate evidence and stale quality reports fail closed.
+    passed = sum(
+        len(group) == len(sources)
+        and set(group.vendor) == sources
+        and bool(group.passed.eq(True).all())
+        for _, group in df.groupby("code")
+    )
+    approved = (
+        quality["complete"] is True
+        and bool(sources)
+        and len(sources) == len(q["comparison_sources"])
+        and len(set(sample_codes)) == len(sample_codes) == q["sample_size"]
+        and passed == q["sample_size"]
+    )
     result = dict(
         mode=mode,
         sample=q["sample_size"],
@@ -133,8 +154,10 @@ def verify(c: Settings, mode: str, offline: bool) -> dict[str, Any]:
         by_source=by_source,
         accepted=bool(approved),
     )
-    if mode == "archive" and "tail" in quality:
-        result["accepted"] = bool(result["accepted"] and not quality["tail"]["missing"])
+    if mode == "archive":
+        result["accepted"] = bool(
+            result["accepted"] and quality.get("tail", {}).get("missing") == []
+        )
         approved = result["accepted"]
     json_write(c.reports / "acceptance.json", result)
     rate = quality["warning_rate"]
@@ -155,7 +178,7 @@ def verify(c: Settings, mode: str, offline: bool) -> dict[str, Any]:
         if rate is not None
         else "无可核对样本，告警率不可计算。",
         "",
-        f"按板块分层随机抽取 {len(sample_codes)} 只，至少一组独立对照同时满足全部条件的有 {passed} 只。",
+        f"按板块分层随机抽取 {len(sample_codes)} 只，所有配置对照源均满足全部条件的有 {passed} 只。",
         "绝对价格误差和首日归一化后的相对误差分别统计。相对走势一致不能代替绝对价格一致。",
         "",
         "| 对照行情 | 收盘价通过 | 后复权绝对价通过 | 后复权相对走势通过 | 日期完整 | 全部通过 |",

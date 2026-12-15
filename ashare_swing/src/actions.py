@@ -37,9 +37,18 @@ def fetch(c: Settings, client: Requests, codes: list[str]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
 
     def bulletin() -> pd.DataFrame:
-        res = requests.get(cfg["url"], timeout=c.fetch["bulk_timeout_seconds"])
-        res.raise_for_status()
-        with ZipFile(io.BytesIO(res.content)) as z, tempfile.TemporaryDirectory() as temp:
+        buf = io.BytesIO()
+        with requests.get(cfg["url"], timeout=c.fetch["bulk_timeout_seconds"], stream=True) as res:
+            res.raise_for_status()
+            for block in res.iter_content(65536):
+                if buf.tell() + len(block) > cfg["max_download_bytes"]:
+                    raise ValueError("股本压缩包超限")
+                buf.write(block)
+        digest = hashlib.sha256(buf.getvalue()).hexdigest()
+        if digest != cfg["sha256"]:
+            logging.warning("股本包已变化，须核验新版本 %s", digest)
+            raise ValueError("股本包 SHA256 不匹配")
+        with ZipFile(buf) as z, tempfile.TemporaryDirectory() as temp:
             info = z.getinfo("gbbq")
             if info.file_size > cfg["max_unpacked_bytes"]:
                 raise ValueError("股本包大小异常")
@@ -49,7 +58,7 @@ def fetch(c: Settings, client: Requests, codes: list[str]) -> None:
         if table.empty or not set(FIELDS).issubset(table.columns):
             raise ValueError("股本字段变化")
         tmp = folder / "gbbq.tmp"
-        tmp.write_bytes(res.content)
+        tmp.write_bytes(buf.getvalue())
         tmp.replace(folder / "gbbq.zip")
         return table
 
@@ -128,6 +137,15 @@ def project(c: Settings, bars: pd.DataFrame, div: pd.DataFrame, base: str) -> pd
     x["pct_est"] = 100 * (x.close / x.ref_est - 1)
     x["pct_tdx_implied"] = 100 * (x.close / x.prev_close.where(x.prev_close.gt(0)) - 1)
     x["error_pp"] = (x.pct_est - x.pct_tdx_implied).abs()
+    # Sensitivity only: round half-up in price ticks; retain unrounded diagnostics.
+    ticks = 10 ** c.data["actions"]["price_decimals"]
+    x["ref_rounded"] = (
+        np.floor(np.round(x.ref_est * ticks, c.data["actions"]["float_noise_decimals"]) + 0.5)
+        / ticks
+    )
+    x["rounded_error_pp"] = (
+        100 * (x.close / x.ref_rounded.where(x.ref_rounded.gt(0)) - 1) - x.pct_tdx_implied
+    ).abs()
     x["quality_ok"] = False
     x["provisional"] = True
     return x[x.date > base].copy()
@@ -276,7 +294,19 @@ def estimates(
     )
     daily.to_csv(c.reports / "estimates_daily.csv")
     x.loc[
-        x.alert, ["code", "name", "date", "prev_close", "ref_est", "cash", "bonus", "error_pp"]
+        x.alert,
+        [
+            "code",
+            "name",
+            "date",
+            "prev_close",
+            "ref_est",
+            "ref_rounded",
+            "cash",
+            "bonus",
+            "error_pp",
+            "rounded_error_pp",
+        ],
     ].to_csv(c.reports / "tdx_alerts.csv", index=False)
     return dict(
         **result,
@@ -288,6 +318,7 @@ def estimates(
         actions=int(x.action.sum()),
         checked=int(x.error_pp.count()),
         alerts=int(x.alert.sum()),
+        rounded_alerts=int(x.rounded_error_pp.gt(c.quality["ref_warning_pp"]).sum()),
         accepted_rows=0,
     )
 

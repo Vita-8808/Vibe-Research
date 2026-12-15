@@ -48,7 +48,10 @@ data:
     capital_unit: 10000
     distribution_unit: 10
     price_decimals: 2
+    float_noise_decimals: 5
     max_unpacked_bytes: 64000000
+    max_download_bytes: 16000000
+    sha256: c75f8bf16ce1fd144030c0e6e7ea0f499e1640dee2036a2a9b5572809cb4a5c8
   seed:
     url: https://github.com/noblechang/a-share-data/releases/download/FREE_DATA_v0/a-share-raw-v0.tar
     sha256: 9e5d9d7386f695f5b255b4d44adb435aec410c5df4276f8db44be111deed0d35
@@ -87,3 +90,12 @@ quality:
   comparison_sources: [sina, tx]
   # 上交所退市清单中 1、8 为沪市 A 股和科创板，2 为 B 股
   sse_equity_types: ["1", "8"]
+  # Independent return diagnostics, not replacements for the legacy limits
+  vendor_tick: 0.01
+  path_epsilon: 1.0e-6
+  ratio_jump: 0.0001
+  preclose_tolerance: 0.0051
+  factor_precision: 1.0e-6
+  holdout_seed: 120391
+  holdout_quota: {main: 8, gem: 4, star: 3}
+  sse_page_size: 500

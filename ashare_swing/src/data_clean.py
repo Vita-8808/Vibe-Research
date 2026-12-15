@@ -7,6 +7,7 @@ import json
 import logging
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -96,16 +97,21 @@ def clean_pair(
     x["segment"] = (warn | ~contiguous).cumsum()
     unanchored = x.source.eq("baostock_archive_unanchored")
     x["quality_ok"] = ~unanchored & ~warn & turn & x.error_pp.notna() & x.is_st.notna()
+    audit_max = x.error_pp.max()
+    # Preserve the original warning audit separately. No invented level in daily output.
+    x.loc[unanchored, ["factor", *[k + "_hfq" for k in OHLC]]] = np.nan
+    first_after = unanchored.shift(fill_value=False) & ~unanchored
+    x.loc[unanchored | first_after, ["ref_price", "pct_chg_calc", "error_pp"]] = np.nan
+    x.loc[first_after, "quality_ok"] = False
     if warn.any():
-        logging.warning(
-            "%s 参考价告警 %d 行，最大偏差 %.5f 个百分点", code, warn.sum(), x.error_pp.max()
-        )
+        logging.warning("%s 参考价告警 %d 行，最大偏差 %.5f 个百分点", code, warn.sum(), audit_max)
     stats.update(
         rows=len(x),
         unanchored=int(unanchored.sum()),
         missing=len(missing),
         checked=int(x.error_pp.notna().sum()),
-        warnings=int(warn.sum()),
+        audit_warnings=int(warn.sum()),
+        warnings=int((warn & x.error_pp.notna()).sum()),
         turnover_missing=int((~turn).sum()),
         st_unknown=int(x.is_st.isna().sum()),
         volume_jumps=int(jumps.sum()),
@@ -113,6 +119,20 @@ def clean_pair(
         last=x.date.max() if len(x) else "",
     )
     return x, stats, pd.DataFrame(events, columns=["code", "date", "issue"])
+
+
+def save_views(
+    c: Settings, folder: Path, code: str, x: pd.DataFrame, days: list[str], suspended: set[str]
+) -> None:
+    status = pd.DataFrame({"date": days, "code": code})
+    status["halted"] = status.date.isin(suspended)
+    status["missing"] = ~status.halted & ~status.date.isin(x.date)
+    status["quality_ok"] = status.date.isin(x.loc[x.quality_ok, "date"])
+    # Never join runs across rejected observations. This is not an execution flag.
+    seq = (~x.quality_ok | x.segment.ne(x.segment.shift())).cumsum()
+    safe = x.assign(segment=seq).loc[x.quality_ok].copy()
+    for view, table in [("tradable", safe), ("status", status), ("quarantine", x[~x.quality_ok])]:
+        c.save(table, folder / view / f"{code}.parquet")
 
 
 def process(
@@ -135,6 +155,7 @@ def process(
         if x.empty:
             raise ValueError("无有效成交")
         c.save(x, path)
+        save_views(c, folder, code, x, days, suspended)
         issue_path = folder / "issues" / path.name
         if len(issues):
             c.save(issues, issue_path)
@@ -144,6 +165,8 @@ def process(
         return stats
     except Exception as exc:
         path.unlink(missing_ok=True)
+        for view in ("tradable", "status", "quarantine"):
+            (folder / view / path.name).unlink(missing_ok=True)
         logging.error("%s 未完成 %s %s", code, type(exc).__name__, str(exc)[:100])
         return dict(
             code=code, status=type(exc).__name__, rows=0, expected=len(days), missing=len(days)
@@ -170,6 +193,7 @@ def summary(
         rows=rows,
         unanchored=total("unanchored"),
         checked=checked,
+        audit_warnings=total("audit_warnings"),
         reference_coverage=coverage,
         warnings=total("warnings"),
         warning_rate=rate,
@@ -221,6 +245,8 @@ def run(c: Settings, mode: str) -> dict[str, Any]:
         if not state["finished"] or state["start"] != days[0] or state["end"] != days[-1]:
             raise RuntimeError("本次抓取未完成或日期不匹配")
         manifest = pd.read_csv(c.reports / "fetch.csv", dtype={"code": str})
+        if manifest.loc[manifest.status == "ok", "source"].nunique() != 1:
+            raise RuntimeError("数据源混用或缺失")
         ready = set(manifest.loc[manifest.status == "ok", "code"])
         gaps.extend(sorted(set(stocks.code) - ready))
         stocks = stocks[stocks.code.isin(ready)]

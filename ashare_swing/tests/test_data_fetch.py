@@ -59,6 +59,13 @@ def test_retry_and_empty_response(cfg, bars):
     cfg.fetch["max_consecutive_failures"] = 1
     with pytest.raises(ValueError):
         client.call("a", pd.DataFrame)
+    assert "a" not in client.disabled
+
+    def timeout():
+        raise TimeoutError()
+
+    with pytest.raises(TimeoutError):
+        client.call("a", timeout)
     assert "a" in client.disabled
 
 

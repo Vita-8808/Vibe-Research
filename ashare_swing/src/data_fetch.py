@@ -95,6 +95,12 @@ class Requests:
                     self.disabled.add(key)
                     raise
                 if attempt >= cfg["retries"]:
+                    if not isinstance(
+                        exc,
+                        (requests.ConnectionError, requests.Timeout, TimeoutError, ConnectionError),
+                    ):
+                        self.failures[key] = 0
+                        raise
                     self.failures[key] += 1
                     if self.failures[key] >= cfg["max_consecutive_failures"]:
                         self.disabled.add(key)
@@ -195,7 +201,7 @@ def sh_delist_detail(c: Settings) -> pd.DataFrame:
             "type": "inParams",
             "pageHelp.cacheSize": "1",
             "pageHelp.beginPage": "1",
-            "pageHelp.pageSize": "500",
+            "pageHelp.pageSize": str(c.quality["sse_page_size"]),
             "pageHelp.pageNo": "1",
             "pageHelp.endPage": "1",
         },
@@ -203,7 +209,10 @@ def sh_delist_detail(c: Settings) -> pd.DataFrame:
         timeout=c.fetch["timeout_seconds"],
     )
     response.raise_for_status()
-    return pd.DataFrame(response.json()["result"])
+    rows = response.json()["result"]
+    if len(rows) >= c.quality["sse_page_size"]:
+        raise ValueError("退市清单可能存在下一页")
+    return pd.DataFrame(rows)
 
 
 def resolve_sh(c: Settings, full: pd.DataFrame, previous: pd.DataFrame) -> pd.DataFrame:
@@ -334,7 +343,7 @@ def query(
         repo_sources(c)
         from sources.baostock_src import baostock_kdata
 
-        fields = "date,code,open,high,low,close,volume,amount,turn,tradestatus,pctChg,isST"
+        fields = "date,code,open,high,low,close,preclose,volume,amount,turn,tradestatus,pctChg,isST"
         return pd.DataFrame(baostock_kdata(code, start, end, fields, "1" if adjusted else "3"))
     ak = check_ak(c)
     api = {
@@ -407,15 +416,16 @@ def pair(
             overlap = normalize(old, source, code, adjusted, c).merge(
                 norm, on="date", suffixes=("_old", "")
             )
-            field = "close_hfq" if adjusted else "close"
-            if (
-                not overlap.empty
-                and (
-                    abs(overlap[field].astype(float) - overlap[field + "_old"].astype(float))
-                    > c.quality["price_tolerance"]
-                ).any()
-            ):
-                raise ValueError("增量重叠区间价格发生修订，须全量复核")
+            fields = (
+                [v + "_hfq" for v in OHLC]
+                if adjusted
+                else [*OHLC, "volume", "amount", "turnover", "pct_chg", "is_st"]
+            )
+            for field in fields:
+                left = pd.to_numeric(overlap[field], errors="coerce")
+                right = pd.to_numeric(overlap[field + "_old"], errors="coerce")
+                if not (left.eq(right) | (left.isna() & right.isna())).fillna(False).all():
+                    raise ValueError(f"增量重叠区间 {field} 发生修订，须全量复核")
             new = pd.concat(
                 [old[~olddates.isin(dates(new.rename(columns=EM).date))], new], ignore_index=True
             )
@@ -467,6 +477,8 @@ def direct(
     pd.DataFrame(states, columns=["code", "source", "status"]).to_csv(
         c.reports / "fetch.csv", index=False
     )
+    if len({source for _, source, status in states if status == "ok"}) > 1:
+        raise RuntimeError("数据源混用，本次清单不可清洗")
     json_write(
         c.reports / "fetch_state.json", {"start": days[0], "end": days[-1], "finished": True}
     )
