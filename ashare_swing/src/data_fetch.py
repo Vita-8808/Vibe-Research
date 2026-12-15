@@ -135,15 +135,32 @@ def universe(c: Settings, frames: dict[str, pd.DataFrame], days: list[str]) -> p
         x["list_source"] = k
         rows.append(x)
     df = pd.concat(rows, ignore_index=True)
+    # Latest identifiers can include back-mapped prices. Use half-open intervals
+    # for both legs, keeping the original listing date for listing age.
+    df["valid_from"] = df.listed
+    df["valid_until"] = df.delisted
+    for event in c.data["code_changes"]:
+        mask = df.code.eq(event["new"])
+        if not mask.any():
+            continue
+        old = df.loc[mask].copy()
+        old["code"], old["name"] = event["old"], event["name"]
+        old["valid_until"] = event["effective"]
+        old["list_source"] = "code_change"
+        df.loc[mask, "valid_from"] = event["effective"]
+        df = pd.concat([df, old], ignore_index=True)
+    for code, rule in c.data["final_sessions"].items():
+        until = (pd.Timestamp(rule["last"]) + pd.Timedelta(days=1)).date().isoformat()
+        df.loc[df.code.eq(code) & df.delisted.notna(), "valid_until"] = until
     df["board"] = df.code.map(c.board)
     df = df[
         df.code.str.fullmatch(r"\d{6}")
         & (df.board != "")
-        & (df.listed.isna() | (df.listed <= days[-1]))
-        & (df.delisted.isna() | (df.delisted >= days[0]))
+        & (df.valid_from.isna() | (df.valid_from <= days[-1]))
+        & (df.valid_until.isna() | (df.valid_until > days[0]))
     ].copy()
     df["ambiguous"] = df.code.duplicated(keep=False) | df.listed.isna()
-    if df.delisted.isna().sum() < c.quality["min_active_stocks"]:
+    if df.valid_until.isna().sum() < c.quality["min_active_stocks"]:
         raise ValueError("证券清单明显不全")
     return df.sort_values(["code", "listed"]).reset_index(drop=True)
 
@@ -155,7 +172,7 @@ def sample(c: Settings, stocks: pd.DataFrame) -> list[str]:
     for b, n in q["sample_by_board"].items():
         eligible = stocks[
             (stocks.board == b)
-            & stocks.delisted.isna()
+            & stocks.get("valid_until", stocks.delisted).isna()
             & ~stocks.ambiguous
             & (stocks.listed <= q["comparison_start"])
         ]
@@ -207,6 +224,8 @@ def resolve_sh(c: Settings, full: pd.DataFrame, previous: pd.DataFrame) -> pd.Da
 
 
 def prepare(c: Settings, client: Requests, cached: bool = False) -> tuple[list[str], pd.DataFrame]:
+    for name in ("acceptance", "archive_quality", "direct_quality", "diagnostics", "interruptions"):
+        (c.reports / f"{name}.json").unlink(missing_ok=True)
     ak = check_ak(c)
     frames = {}
     errors = []
@@ -419,9 +438,9 @@ def direct(
             states.append((code, "", "身份缺失或冲突"))
             continue
         item = row.iloc[0]
-        ss = [
-            d for d in days if d >= item.listed and (pd.isna(item.delisted) or d <= item.delisted)
-        ]
+        start = item.get("valid_from", item.listed)
+        stop = item.get("valid_until", item.delisted)
+        ss = [d for d in days if d >= start and (pd.isna(stop) or d < stop)]
         if not ss:
             continue
         for source in c.data["sources"]:
@@ -430,7 +449,12 @@ def direct(
             try:
                 x, y = pair(c, client, source, code, ss)
                 both = x.merge(y, on="date", how="outer", validate="1:1", indicator=True)
-                if both.empty or not both._merge.eq("both").all() or both.date.max() != ss[-1]:
+                latest_ok = both.date.max() == ss[-1]
+                if not latest_ok and source == "baostock" and not both.empty:
+                    orig = pd.read_parquet(c.raw / "daily" / source / f"{code}_raw.parquet")
+                    halted = set(orig.loc[orig.tradestatus.astype(str) == "0", "date"])
+                    latest_ok = all(d in halted for d in ss if d > both.date.max())
+                if both.empty or not both._merge.eq("both").all() or not latest_ok:
                     raise ValueError("不复权与后复权不同步或末日无数据")
                 both["source"] = source
                 c.save(both.drop(columns="_merge"), c.raw / "pairs" / (code + ".parquet"))

@@ -94,13 +94,15 @@ def clean_pair(
     # Downstream rolling features must restart after a suspect jump or an unverified hole.
     x["ref_warning"] = warn
     x["segment"] = (warn | ~contiguous).cumsum()
-    x["quality_ok"] = ~warn & turn & x.error_pp.notna() & x.is_st.notna()
+    unanchored = x.source.eq("baostock_archive_unanchored")
+    x["quality_ok"] = ~unanchored & ~warn & turn & x.error_pp.notna() & x.is_st.notna()
     if warn.any():
         logging.warning(
             "%s 参考价告警 %d 行，最大偏差 %.5f 个百分点", code, warn.sum(), x.error_pp.max()
         )
     stats.update(
         rows=len(x),
+        unanchored=int(unanchored.sum()),
         missing=len(missing),
         checked=int(x.error_pp.notna().sum()),
         warnings=int(warn.sum()),
@@ -116,8 +118,8 @@ def clean_pair(
 def process(
     job: tuple[str, str, str, str, pd.DataFrame], *, c: Settings, all_days: list[str], mode: str
 ) -> dict[str, Any]:
-    code, name, listed, delisted, changes = job
-    days = [d for d in all_days if listed <= d <= delisted]
+    code, name, valid_from, valid_until, changes = job
+    days = [d for d in all_days if valid_from <= d < valid_until]
     folder = c.clean / mode
     path = folder / "daily" / f"{code}.parquet"
     try:
@@ -132,9 +134,6 @@ def process(
         x, stats, issues = clean_pair(c, frame, code, name, days, changes, suspended)
         if x.empty:
             raise ValueError("无有效成交")
-        stats["delist_boundary"] = int(
-            pd.notna(delisted) and delisted in set(issues.loc[issues.issue == "missing", "date"])
-        )
         c.save(x, path)
         issue_path = folder / "issues" / path.name
         if len(issues):
@@ -169,6 +168,7 @@ def summary(
         requested=len(df),
         stocks=int((df.status == "ok").sum()),
         rows=rows,
+        unanchored=total("unanchored"),
         checked=checked,
         reference_coverage=coverage,
         warnings=total("warnings"),
@@ -192,6 +192,7 @@ def summary(
         and not result["rejected"]
         and not result["unknown_st"]
         and not result["turnover_missing"]
+        and not result["unanchored"]
         and result["reference_ok"]
         and days[-1] == pd.read_parquet(c.clean / "calendar.parquet").date.max()
         and not json.loads((c.reports / "metadata.json").read_text())["issues"]
@@ -208,6 +209,11 @@ def run(c: Settings, mode: str) -> dict[str, Any]:
         raise ValueError("区间无可用日历")
     stocks = pd.read_parquet(c.clean / "listings.parquet")
     stocks = stocks[stocks.listed.isna() | (stocks.listed <= days[-1])]
+    if "valid_from" in stocks:
+        stocks = stocks[
+            (stocks.valid_from.isna() | (stocks.valid_from <= days[-1]))
+            & (stocks.valid_until.isna() | (stocks.valid_until > days[0]))
+        ]
     changes = {k: v for k, v in pd.read_parquet(c.clean / "name_changes.parquet").groupby("code")}
     gaps = sorted(set(stocks.loc[stocks.ambiguous, "code"]))
     if mode == "direct":
@@ -232,8 +238,8 @@ def run(c: Settings, mode: str) -> dict[str, Any]:
         (
             s.code,
             s.name,
-            s.listed,
-            s.delisted if pd.notna(s.delisted) else "9999-12-31",
+            s.valid_from,
+            s.valid_until if pd.notna(s.valid_until) else "9999-12-31",
             changes.get(s.code, pd.DataFrame()),
         )
         for s in stocks.itertuples()

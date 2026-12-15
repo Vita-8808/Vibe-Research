@@ -17,6 +17,38 @@ data:
     star: ["688", "689"]
   shares_per_lot: 100
   compression: zstd
+  code_changes:
+    - old: "000022"
+      new: "001872"
+      name: 深赤湾A
+      effective: "2018-12-26"
+      evidence: https://disc.static.szse.cn/disc/disk02/finalpage/2019-11-01/c1b3dbe4-c4e5-477f-9681-5a7d1cb59996.PDF
+    - old: "000043"
+      new: "001914"
+      name: 中航善达
+      effective: "2019-12-16"
+      evidence: https://disc.static.szse.cn/download/disc/disk02/finalpage/2019-12-16/a5a3d55e-cc2e-42e6-91c1-ea98235594fb.PDF
+    - old: "300114"
+      new: "302132"
+      name: 中航电测
+      effective: "2025-02-17"
+      evidence: https://disc.static.szse.cn/download/disc/disk03/finalpage/2025-02-15/cedb693a-f5ee-4463-9682-ea33d406b569.PDF
+  final_sessions:
+    "600190":
+      last: "2025-07-18"
+      evidence: https://www.sse.com.cn/disclosure/announcement/listing/stock/c/c_20250718_10785880.shtml
+    "600656":
+      last: "2016-05-11"
+      evidence: https://epaper.stcn.com/paper/zqsb/page/1/2016-05/11/B004/20160511B004_pdf.pdf
+  actions:
+    url: https://www.tdx.com.cn/products/data/data/dbf/gbbq.zip
+    exchanges: {sh: 1, sz: 0}
+    float_categories: [2, 3, 5, 9]
+    distribution_category: 1
+    capital_unit: 10000
+    distribution_unit: 10
+    price_decimals: 2
+    max_unpacked_bytes: 64000000
   seed:
     url: https://github.com/noblechang/a-share-data/releases/download/FREE_DATA_v0/a-share-raw-v0.tar
     sha256: 9e5d9d7386f695f5b255b4d44adb435aec410c5df4276f8db44be111deed0d35
@@ -43,6 +75,7 @@ quality:
   volume_jump_multiple: 50
   min_price: 0
   max_turnover_pct: 100
+  capital_percentile: 0.95
   price_tolerance: 0.011
   hfq_relative_tolerance: 0.002
   factor_change_threshold: 0.001

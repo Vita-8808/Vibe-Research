@@ -120,7 +120,13 @@ def archive_pair(c: Settings, code: str, sessions: list[str]) -> tuple[pd.DataFr
     if not f.empty and not f.code.eq(c.symbol(code)[:2] + "." + code).all():
         raise ValueError("复权因子代码不一致")
     x = prices_from_factor(x, f)
+    # A unit multiplier without an observed factor is only a placeholder.
+    # Never backfill it with a later corporate action.
     x["source"] = "baostock_archive_factor"
+    if f.empty:
+        x["source"] = "baostock_archive_unanchored"
+    else:
+        x.loc[x.date < f.dividOperateDate.min(), "source"] = "baostock_archive_unanchored"
     return x, suspended
 
 

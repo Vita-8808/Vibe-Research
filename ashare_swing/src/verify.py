@@ -13,6 +13,15 @@ from .common import Settings, json_write, log_setup, settings
 from .data_fetch import Requests, normalize, pair, sample
 
 
+def remove_halts(
+    raw: pd.DataFrame, hfq: pd.DataFrame, suspended: set[str]
+) -> tuple[pd.DataFrame, pd.DataFrame, int]:
+    # A quote from just one leg or any positive volume is still a discrepancy.
+    mask = raw.date.isin(suspended) & raw.volume.eq(0) & raw.amount.eq(0)
+    drop = set(raw.loc[mask, "date"]) & set(hfq.date)
+    return raw[~raw.date.isin(drop)], hfq[~hfq.date.isin(drop)], len(drop)
+
+
 def score_comparison(
     c: Settings, reference: pd.DataFrame, raw: pd.DataFrame, hfq: pd.DataFrame
 ) -> dict[str, Any]:
@@ -61,6 +70,7 @@ def score_comparison(
 
 
 def verify(c: Settings, mode: str, offline: bool) -> dict[str, Any]:
+    (c.reports / "acceptance.json").unlink(missing_ok=True)
     quality = json.loads((c.reports / f"{mode}_quality.json").read_text(encoding="utf8"))
     q = c.quality
     client = Requests(c)
@@ -91,6 +101,16 @@ def verify(c: Settings, mode: str, offline: bool) -> dict[str, Any]:
                     )
                 else:
                     a, b = pair(c, client, source, code, days, comparison=True)
+                if mode == "archive":
+                    seed = c.raw / "seed" / "bars_daily" / f"{code}.parquet"
+                    cache = c.raw / "compare" / "halts" / f"{code}.parquet"
+                    if seed.exists():
+                        orig = pd.read_parquet(seed, columns=["date", "tradestatus"])
+                        c.save(orig[orig.tradestatus.eq("0")], cache)
+                    if cache.exists():
+                        h = pd.read_parquet(cache)
+                        a, b, n = remove_halts(a, b, set(h.loc[h.tradestatus.eq("0"), "date"]))
+                        row["suspension_placeholders"] = n
                 row.update(score_comparison(c, ref, a, b))
             except Exception as exc:
                 row.update(error=type(exc).__name__, passed=False)
@@ -127,6 +147,8 @@ def verify(c: Settings, mode: str, offline: bool) -> dict[str, Any]:
         f"成功处理 {quality['stocks']:,} 只，保留 {quality['rows']:,} 条有效日线。身份待核 {len(quality['unresolved_identity'])} 只。",
         f"已确认停牌 {quality['suspended']:,} 行，缺口 {quality['missing']:,} 行，隔离 {quality['rejected']:,} 行。其中 {quality.get('delist_boundary', 0)} 个缺口位于摘牌日。缺口含被隔离日期，不可相加。",
         f"ST 状态未知 {quality['unknown_st']:,} 行，换手率无效或缺失 {quality['turnover_missing']:,} 行。",
+        "",
+        f"缺可见绝对复权因子 {quality.get('unanchored', 0):,} 行，保留原始观测和告警，禁止用于信号。",
         "",
         f"参考价偏差超过 {q['ref_warning_pp']} 个百分点的有 {quality['warnings']:,} 行，分母为可独立核对的 {quality['checked']:,} 行。",
         f"告警率 {rate:.5%}，要求低于 {q['warning_rate_limit']:.2%}。"
